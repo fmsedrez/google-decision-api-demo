@@ -10,8 +10,12 @@
 # ~/project_id.txt instead of creating another one.
 #
 # Modes:
-#   Default (verbose/interactive): explains every modification before applying
-#                                  it and asks for confirmation.
+#   Default (verbose/interactive): lists open billing accounts for the active
+#                                  gcloud user so you can choose one, explains
+#                                  every modification before applying it, and
+#                                  asks for confirmation.
+#   --billing-account, -b <id>:    pre-select a specific billing account ID
+#                                  (or set BILLING_ACCOUNT_ID).
 #   --quiet, -q:                   applies all modifications without prompting,
 #                                  while logging every modification performed.
 #   --help, -h:                    show usage information.
@@ -26,6 +30,7 @@ READY_TIMEOUT=120      # seconds to wait for a new project to be serveable
 READY_INTERVAL=10      # seconds between readiness probes
 
 QUIET=0
+BILLING_ACCOUNT_ID="${BILLING_ACCOUNT_ID:-}"
 ACTIVE_ACCOUNT=""
 ACCOUNT_ID=""
 ACCOUNT_DISPLAY=""
@@ -53,24 +58,43 @@ die() {
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--quiet | -q] [--help | -h]
+Usage: $(basename "$0") [-b <id> | --billing-account <id>] [--quiet | -q] [--help | -h]
 
 Provision (or reuse) a Google Cloud project with billing linked for
 google-decision-api-demo.
 
 Options:
-  -q, --quiet   Non-interactive mode: apply all modifications without prompting
-                for confirmation, while still logging every modification made.
-  -h, --help    Show this help message and exit.
+  -b, --billing-account ID  Use the specified billing account ID (or set
+                            BILLING_ACCOUNT_ID) instead of prompting/auto-selecting.
+  -q, --quiet               Non-interactive mode: apply all modifications without
+                            prompting for confirmation, while still logging every
+                            modification made.
+  -h, --help                Show this help message and exit.
 
-By default, the script runs in verbose interactive mode, explaining each
-modification before applying it and asking for confirmation.
+By default, the script runs in verbose interactive mode, listing open billing
+accounts associated with the active gcloud user so you can choose one, and
+explaining each modification before asking for confirmation.
 EOF
 }
 
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            -b|--billing-account)
+                if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                    die "Option $1 requires a billing account ID." \
+                        "Run '$(basename "$0") --help' for usage."
+                fi
+                BILLING_ACCOUNT_ID="$2"
+                shift
+                ;;
+            --billing-account=*)
+                BILLING_ACCOUNT_ID="${1#--billing-account=}"
+                if [ -z "$BILLING_ACCOUNT_ID" ]; then
+                    die "Option --billing-account= requires a non-empty billing account ID." \
+                        "Run '$(basename "$0") --help' for usage."
+                fi
+                ;;
             -q|--quiet)
                 QUIET=1
                 ;;
@@ -225,20 +249,43 @@ try_reuse_existing_project() {
 }
 
 # ── 2 · pick a billing account ───────────────────────────────────────────────
-# One listing, filtered in bash. Preference order:
-#   1. newest "[YYYY-MM-DD] GDP Credit: ..." account, if you have one
-#   2. any open billing account (a personal card is perfectly fine)
-# ISO dates sort correctly as plain strings, so `sort -r` picks the newest
-# without any date parsing.
+# Lists all open billing accounts associated with the active gcloud user.
+# In interactive mode, lets the user choose which account to link (defaulting
+# to the newest "[YYYY-MM-DD] GDP Credit: ..." account if present, otherwise the
+# first open account). With --quiet, picks that default automatically unless
+# --billing-account / BILLING_ACCOUNT_ID is set.
+# ISO dates sort correctly as plain strings, so string comparison picks the
+# newest without any date parsing.
 select_billing_account() {
     say "1 · Billing account"
 
     local billing_list
     billing_list="$(gcloud billing accounts list \
         --filter="open=true" \
-        --format="value(displayName,name)" 2>/dev/null || true)"
+        --format="value(name,displayName)" 2>/dev/null || true)"
 
-    if [ -z "$billing_list" ]; then
+    local account_ids=()
+    local account_names=()
+    local line raw_name raw_display acct_id
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        if [[ "$line" == *$'\t'* ]]; then
+            raw_name="${line%%$'\t'*}"
+            raw_display="${line#*$'\t'}"
+        else
+            raw_name="$line"
+            raw_display=""
+        fi
+        acct_id="${raw_name#billingAccounts/}"
+        [ -z "$acct_id" ] && continue
+        if [ -z "$raw_display" ]; then
+            raw_display="(unnamed billing account)"
+        fi
+        account_ids+=("$acct_id")
+        account_names+=("$raw_display")
+    done <<< "$billing_list"
+
+    if [ "${#account_ids[@]}" -eq 0 ]; then
         die "No open billing account on this Google account." \
             "This demo provisions Cloud Run, VPC/Cloud NAT, BigQuery, and Gemini" \
             "API resources, which need billing enabled." \
@@ -258,24 +305,96 @@ select_billing_account() {
             "  gcloud auth list"
     fi
 
-    local gdp_line account_line account_name
-    gdp_line="$(printf '%s\n' "$billing_list" \
-        | grep -iE '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}\][[:space:]]*GDP[[:space:]]+Credit:' \
-        | sort -r | head -n 1 || true)"
+    local count="${#account_ids[@]}"
+    local default_idx=1
+    local best_gdp_date=""
+    local i gdp_date
+    for i in "${!account_ids[@]}"; do
+        if printf '%s\n' "${account_names[$i]}" \
+            | grep -iqE '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}\][[:space:]]*GDP[[:space:]]+Credit:'; then
+            gdp_date="${account_names[$i]:1:10}"
+            if [ -z "$best_gdp_date" ] || [[ "$gdp_date" > "$best_gdp_date" ]]; then
+                best_gdp_date="$gdp_date"
+                default_idx=$((i + 1))
+            fi
+        fi
+    done
 
-    if [ -n "$gdp_line" ]; then
-        account_line="$gdp_line"
-        info "using the newest GDP Credit account"
+    info "Open billing accounts associated with $ACTIVE_ACCOUNT ($count found):"
+    local idx marker
+    for i in "${!account_ids[@]}"; do
+        idx=$((i + 1))
+        marker=""
+        if [ -n "$best_gdp_date" ] && [ "$idx" -eq "$default_idx" ]; then
+            marker=" [recommended]"
+        fi
+        printf '    %d) %s (%s)%s\n' "$idx" "${account_names[$i]}" "${account_ids[$i]}" "$marker"
+    done
+
+    local selected_idx=-1
+    if [ -n "$BILLING_ACCOUNT_ID" ]; then
+        local requested_id="${BILLING_ACCOUNT_ID#billingAccounts/}"
+        for i in "${!account_ids[@]}"; do
+            if [ "${account_ids[$i]}" = "$requested_id" ]; then
+                selected_idx="$i"
+                break
+            fi
+        done
+        if [ "$selected_idx" -lt 0 ]; then
+            die "Billing account '$requested_id' was not found among open billing accounts for $ACTIVE_ACCOUNT." \
+                "Check the available billing accounts listed above or run:" \
+                "  gcloud billing accounts list"
+        fi
+        ACCOUNT_ID="${account_ids[$selected_idx]}"
+        ACCOUNT_DISPLAY="${account_names[$selected_idx]}"
+        info "Using specified billing account: $ACCOUNT_DISPLAY ($ACCOUNT_ID)"
+    elif [ "$QUIET" -eq 1 ]; then
+        selected_idx=$((default_idx - 1))
+        ACCOUNT_ID="${account_ids[$selected_idx]}"
+        ACCOUNT_DISPLAY="${account_names[$selected_idx]}"
+        if [ -n "$best_gdp_date" ]; then
+            info "Auto-selected newest GDP Credit account (--quiet)"
+        else
+            info "Auto-selected open billing account (--quiet)"
+        fi
     else
-        account_line="$(printf '%s\n' "$billing_list" | head -n 1)"
-        info "no GDP Credit account found — using your open billing account"
-    fi
+        local reply=""
+        while true; do
+            printf '\n  Select a billing account [1-%d] (default: %d, q to abort): ' "$count" "$default_idx"
+            if ! IFS= read -r reply; then
+                printf '\n'
+                warn "No interactive input available (EOF)."
+                die "Aborted before selecting a billing account." \
+                    "Re-run interactively to choose a billing account, or pass --quiet / --billing-account <ID>:" \
+                    "  ./project.sh --quiet" \
+                    "  ./project.sh --billing-account <BILLING_ACCOUNT_ID>"
+            fi
+            reply="${reply#"${reply%%[![:space:]]*}"}"
+            reply="${reply%"${reply##*[![:space:]]}"}"
 
-    # `value(a,b)` joins fields with a tab; take the last field as the resource
-    # name, and strip the billingAccounts/ prefix if gcloud included it.
-    account_name="${account_line##*$'\t'}"
-    ACCOUNT_ID="${account_name#billingAccounts/}"
-    ACCOUNT_DISPLAY="${account_line%%$'\t'*}"
+            if [ -z "$reply" ]; then
+                selected_idx=$((default_idx - 1))
+                break
+            fi
+
+            case "$reply" in
+                q|Q|quit|QUIT|exit|EXIT)
+                    warn "Billing account selection cancelled by user."
+                    die "Aborted by user." \
+                        "Re-run ./project.sh when you are ready to continue."
+                    ;;
+            esac
+
+            if [[ "$reply" =~ ^[1-9][0-9]{0,5}$ ]] && [ "$reply" -ge 1 ] && [ "$reply" -le "$count" ]; then
+                selected_idx=$((reply - 1))
+                break
+            fi
+
+            warn "Invalid selection '$reply'. Enter a number between 1 and $count, press Enter for $default_idx, or 'q' to abort."
+        done
+        ACCOUNT_ID="${account_ids[$selected_idx]}"
+        ACCOUNT_DISPLAY="${account_names[$selected_idx]}"
+    fi
 
     if [ -z "$ACCOUNT_ID" ]; then
         die "Could not read a billing account ID out of gcloud's output." \
