@@ -194,6 +194,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/deploy.sh"
   "${ROOT_DIR}/dataform.sh"
   "${ROOT_DIR}/workshop.sh"
+  "${ROOT_DIR}/agy.sh"
 )
 for extra_sh in "${ROOT_DIR}/scripts/"*.sh; do
   [[ -f "${extra_sh}" ]] && SHELL_SCRIPTS+=("${extra_sh}")
@@ -228,8 +229,15 @@ done
 if ! grep -Fq -- 'umask 077' "${ROOT_DIR}/dataform.sh"; then
   fail "dataform.sh is missing required security control: umask 077"
 fi
+for required_agy_control in \
+  'umask 077' \
+  '--api-target="service=generativelanguage.googleapis.com"'; do
+  if ! grep -Fq -- "${required_agy_control}" "${ROOT_DIR}/agy.sh"; then
+    fail "agy.sh is missing required security control: ${required_agy_control}"
+  fi
+done
 if [[ "${FAILURES}" -eq "${CONTROL_BEFORE}" ]]; then
-  pass "deploy.sh and dataform.sh enforce all mandatory security controls."
+  pass "deploy.sh, dataform.sh, and agy.sh enforce all mandatory security controls."
 fi
 
 # ------------------------------------------------------------------------------
