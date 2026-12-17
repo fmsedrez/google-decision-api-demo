@@ -381,7 +381,7 @@ step_preflight_and_project() {
   ACTIVE_ACCOUNT="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n 1 || true)"
   if [[ -z "${ACTIVE_ACCOUNT}" ]]; then
     log_error "No active gcloud account."
-    printf 'Run `gcloud auth login` and re-run this script.\n' >&2
+    printf "Run 'gcloud auth login' and re-run this script.\n" >&2
     exit 1
   fi
   log_verified "Active gcloud account: ${ACTIVE_ACCOUNT}"
@@ -408,7 +408,7 @@ step_preflight_and_project() {
 
   if [[ -z "${PROJECT_ID}" || "${PROJECT_ID}" == "(unset)" ]]; then
     log_error "Could not determine target GCP project ID."
-    printf 'Pass --project <PROJECT_ID>, export PROJECT_ID, set `gcloud config set project <PROJECT_ID>`, or run ./project.sh first.\n' >&2
+    printf "Pass --project <PROJECT_ID>, export PROJECT_ID, run 'gcloud config set project <PROJECT_ID>', or run ./project.sh first.\n" >&2
     exit 1
   fi
 
@@ -790,7 +790,7 @@ step_configure_agy_settings() {
   fi
 
   if [[ -n "${AGY_ADC_AUTH:-}" ]]; then
-    log_info "Note: AGY_ADC_AUTH is currently set in your environment. Unset it (`unset AGY_ADC_AUTH`) when using GEMINI_API_KEY."
+    log_info "Note: AGY_ADC_AUTH is currently set in your environment. Unset it ('unset AGY_ADC_AUTH') when using GEMINI_API_KEY."
   fi
 }
 
@@ -905,7 +905,7 @@ EOF
 
   local source_expr
   if [[ "${AGY_ENV_FILE}" == "${DEFAULT_AGY_ENV_FILE}" ]]; then
-    source_expr='"$HOME/.config/agy/gemini-api-key.env"'
+    source_expr="\"\$HOME/.config/agy/gemini-api-key.env\""
   else
     source_expr="$(shell_quote "${AGY_ENV_FILE}")"
   fi
