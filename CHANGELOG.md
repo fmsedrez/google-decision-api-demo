@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Updated `scripts/verify_security.sh` and `.github/workflows/ci.yml` to lint and enforce mandatory security controls on `agy.sh`.
+- Updated `project.sh` to list all open billing accounts associated with the signed-in `gcloud` user and prompt the user to select which account to link (marking the newest GDP Credit account as `[recommended]`, with optional `--billing-account` / `BILLING_ACCOUNT_ID` selection and `--quiet` automatic fallback).
 - Updated `scripts/verify_security.sh`, `.github/workflows/ci.yml`, and `.gitignore` to lint `workshop.sh` and `scripts/*.sh` and exclude `.workshop/` local state.
 - Refactored `project.sh` to run in verbose interactive mode by default, explaining each modification and requesting confirmation before applying it, and added `--quiet` (`-q`) mode to run non-interactively while logging all modifications performed.
 - Refactored `deploy.sh` into modular steps with a default verbose interactive mode that explains every planned modification and prompts for user confirmation before applying changes, and added `--quiet` (`-q`) mode to run non-interactively while logging all modifications performed.
