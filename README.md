@@ -104,6 +104,33 @@ Pipeline assets:
 
 ---
 
+## Antigravity CLI (`agy`) GCP Billing Setup
+
+Use [agy.sh](agy.sh) to configure the **Antigravity CLI (`agy`)** with a Google AI Studio / Gemini Developer API key (`modelProvider: "gemini"` + `GEMINI_API_KEY`) backed by and billed to your Google Cloud project:
+
+```bash
+./agy.sh                     # interactive mode (confirms each change)
+./agy.sh --quiet             # non-interactive mode (logs all changes)
+./agy.sh -p your-gcp-project # target a specific GCP project ID
+```
+
+It verifies Cloud Billing on the project (linking a billing account if needed), enables `generativelanguage.googleapis.com` and `apikeys.googleapis.com`, provisions a GCP API key restricted strictly to `generativelanguage.googleapis.com`, sets `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`, stores `GEMINI_API_KEY` in `~/.config/agy/gemini-api-key.env` (`0600`), wires a marker-managed hook in your shell profile, and verifies live API access.
+
+Load the environment file in your current shell and launch `agy`:
+
+```bash
+source ~/.config/agy/gemini-api-key.env
+agy
+```
+
+To revert back to default Google Account sign-in:
+
+```bash
+./agy.sh --revert
+```
+
+---
+
 ## Missão Antigravity CLI: Construindo Inteligência Editorial em Escala no Google Cloud
 
 > Desbloqueie desafios reais direto no terminal! Use o Antigravity CLI (`agy`) para expandir um pipeline com Gemini Decisions API, Cloud Run e BigQuery/Dataform: crie filas inteligentes de checagem de fatos, meça latência e gere relatórios via CLI.
